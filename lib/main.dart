@@ -531,17 +531,12 @@ class _FqAppState extends State<FqApp> {
   final _localDataReady = Completer<void>();
   bool _lastMaterialEink = einkModeNotifier.value;
 
-  @override
-  void initState() {
-    super.initState();
-    AiRequestForeground.onOpen = _aiTaskRoutes.open;
-  }
-
   final _aiTaskRoutes = AiTaskRoutes();
 
   @override
   void initState() {
     super.initState();
+    AiRequestForeground.onOpen = _aiTaskRoutes.open;
     // 启动时静默查一次更新：只有发现新版才弹确认框，已是最新或检查
     // 失败时什么都不显示。等开屏广告过去再查，避免弹窗和开屏抢焦点。
     WidgetsBinding.instance.addPostFrameCallback((_) {

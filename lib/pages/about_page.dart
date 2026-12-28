@@ -6,6 +6,7 @@ import 'dart:async';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_lucide/flutter_lucide.dart';
 
 import '../services/app_build_info.dart';
 import '../services/desktop_platform.dart' show isWindowsDesktop;
@@ -296,6 +297,7 @@ class _AboutLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = HomePalette.of(context);
     return Center(
       // The bundled logo is full-bleed; 12 of 80 keeps the plate's 15%
       // corner radius so the image and the shadow outline agree.
@@ -341,6 +343,7 @@ class _AboutHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return Column(
       children: [
         Text(

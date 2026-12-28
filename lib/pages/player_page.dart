@@ -1322,14 +1322,14 @@ class _PlayerPageState extends State<_PlayerSession>
     //（直接放行，不记解锁），广告绝不锁死播放。
     if (!forceUnlock && index >= AdConfig.rewardFreeEpisodes) {
       if (!await AdService.instance.isEpisodeUnlocked(
-        widget.bookId,
+        _page.bookId,
         index,
       )) {
         if (_rewardInProgress) return;
         _rewardInProgress = true;
         try {
           final outcome = await AdService.instance.showRewardForUnlock(
-            seriesKey: widget.bookId,
+            seriesKey: _page.bookId,
             episodeIndex: index,
           );
           if (outcome == RewardOutcome.dismissed) return;
