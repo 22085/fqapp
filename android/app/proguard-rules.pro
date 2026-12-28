@@ -38,6 +38,11 @@
 -keep class com.ssff.cc.vv.NativeVideoOutput { *; }
 -keep class com.ssff.cc.vv.ReaderBrightnessSession { *; }
 
+-keep class com.ssff.cc.vv.EinkRefreshPlugin { *; }
+
+# Issue #551: exported audio logs must identify WSOLA EOS checks without a mapping file.
+-keep class com.ssff.cc.vv.SpeechTempoProcessor { *; }
+
 # --- Flutter embedding ---------------------------------------------------
 # The embedding is reached from the generated registrant and from native code
 # in libflutter.so; keep it whole, as the Flutter release guidance advises.
@@ -70,7 +75,7 @@
 # Signature/annotations are needed by reflection in the AndroidX and Media3
 # stack; EnclosingMethod/InnerClasses keep Kotlin lambdas and nested types
 # consistent in crash reports.
--keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*
+-keepattributes Signature, InnerClasses, EnclosingMethod, *Annotation*, SourceFile, LineNumberTable
 
 # The SMB sync connection uses NTLM on Android. SMBJ also carries an optional
 # desktop GSS/Kerberos authenticator, whose JDK classes are unavailable here.

@@ -1,54 +1,36 @@
 # iOS 版：构建与已知限制
 
-iOS 端支持搜书、书架和阅读，并通过进程内 `media_kit` 接入视频与音频播放。平台适配仍需要在 Mac 上构建并在 iPhone 上验证；下列限制保留为交付边界。
+iOS 核心以静态库随仓分发，App 版本为 `1.0.207+213`。三份原始 `.a` 来自 novel-core CI run `48646171343`，取包后已使用私仓原有 `build_core.py assemble` 在本地逐一校验来源、iOS 运行记录、SHA256 与大小（远端组装 job 受账户计费限制未启动）。原始成品统一放在 `prebuilt/core/`；构建前校验并分发到按 SDK 区分的 `ios/Frameworks/`，不需要私仓权限或 Rust 工具链。三份库共 46,212,520 字节（46.21 MB / 44.07 MiB），Git 压缩后的实际体积另受压缩与历史影响。
 
 ## 构建环境
 
 | 组件 | 版本 | 备注 |
 |---|---|---|
-| macOS | 26 | iOS 构建需在本机 Mac 上完成 |
-| Xcode | 26.6 | 本地选择 `/Applications/Xcode_26.6.app/Contents/Developer` |
+| macOS | GitHub `macos-15` runner 或本地 Mac | Windows 不执行 Apple 编译 |
+| Xcode | CI 26.2 | `/Applications/Xcode_26.2.app/Contents/Developer`，与 macOS CI 一致 |
 | Flutter | **3.50.0** | 与 `pubspec.lock`、Android / Windows / Linux CI 保持一致 |
 | CocoaPods | 1.17.0 | `brew install cocoapods`（系统 Ruby 太旧，别用 gem 装） |
-| Rust | 1.99.1 | `rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios` |
-| flutter_rust_bridge_codegen | 2.13.0 | 必须与 `rust/Cargo.toml` 里的版本一致 |
+| 预编译 iOS 核心 | `1.0.207+213` 三份 `.a` | 真机 ARM64；模拟器 ARM64 / x86_64；最低 iOS 15.0 |
 
 ## 构建
 
 ```bash
+flutter config --no-enable-swift-package-manager
 flutter pub get --enforce-lockfile
-bash scripts/build_rust_ios.sh      # Rust → ios/Frameworks/iphoneos/libfqapi_core.a
-(cd ios && pod install)              # 安装 media_kit 的 iOS 播放框架
-flutter build ios --release --no-codesign
+bash scripts/build_ios.sh
 ```
 
-产物在 `build/ios/iphoneos/Runner.app`（未签名）。
+构建入口先执行 `scripts/prepare_ios_core.sh` 校验原始库。真机库复制为 `ios/Frameworks/iphoneos/libfqapi_core.a`；两份模拟器库仅彼此 `lipo -create`，生成 `ios/Frameworks/iphonesimulator/libfqapi_core.a`。完整映射见 [Frameworks 说明](ios/Frameworks/README.md)。SHA256 期望值统一维护在准备脚本中，来源为上述组装记录。
 
-模拟器构建不需要签名或 Apple 开发者账号：
+原先 Runner 的 `Run Script` 阶段无条件打印“本批没有 iOS 核心”并 `exit 1`，现在恢复为校验与分发后调用 Flutter `xcode_backend.sh build`。原先仅限 `iphoneos` 的支持平台设置同时允许 `iphonesimulator`。加载契约、FRB 绑定、`-force_load`、符号导出与系统链接依赖均保留。
 
-```bash
-bash scripts/build_rust_ios.sh --simulator
-flutter build ios --simulator --debug --no-pub
-```
-
-Rust 模拟器库按当前 Mac 架构编译，Xcode 根据 SDK 自动选择，不能将真机 arm64 库用于模拟器。
+未签名真机 Release App 打入 `Payload/Runner.app` 后压成 `dist/fqapp-1.0.207+213-ios-unsigned.ipa`，旁附 SHA256。它需要自行签名才能安装到 iPhone；构建不读取签名密钥、不发 Release、不打 tag。
 
 ## 没有 Mac 或 iPhone 时
 
-仓库不再运行 iOS CI；未签名的 iOS 构建和模拟器启动必须在本机 Mac 上完成。没有 Mac 时，
-不应把 iOS 构建或启动视为已验证，其他平台的 CI 结果也不能代替。
+`.github/workflows/ios.yml` 在 PR、master 相关改动、手动触发或发布流程调用时使用 `macos-15` 构建，分别上传 `novel-sound-ios-unsigned`（未签名真机 Release IPA 与 SHA256）和 `novel-sound-ios-simulator-app`（模拟器 Debug App）。预览和正式发布仅选用通过校验的 IPA。
 
-模拟器启动证据只代表冷启动，不代表搜索、播放、登录、分享或 TTS 交互已经验收；
-锁屏后台音频、来电和蓝牙中断仍需真机。生产上游媒体源、实际声音、登录及分享仍需单独验收；
-原生媒体快照接口仅编译进 Debug，正式 Release 包不包含。
-
-打包成未签名 IPA：
-
-```bash
-rm -rf /tmp/pack && mkdir -p /tmp/pack/Payload
-ditto build/ios/iphoneos/Runner.app /tmp/pack/Payload/Runner.app
-(cd /tmp/pack && zip -qry fqapp_ios_unsigned.ipa Payload)
-```
+CI 不安装或启动 App。构建成功不代表搜索、播放、登录、分享或 TTS 交互已验收；锁屏后台音频、来电和蓝牙中断仍需真机验证。原生媒体快照接口仅编译进 Debug，正式 Release 包不包含。
 
 ## 签名
 
@@ -67,14 +49,14 @@ Xcode 会把 `DEVELOPMENT_TEAM` 写回 `ios/Runner.xcodeproj/project.pbxproj`，
 下面的命令按你自己的签名脚本替换：
 
 ```bash
-BUNDLE_ID=com.fqapp.fqapp IPA=/tmp/pack/fqapp_ios_unsigned.ipa ./your-sign-script.sh
+BUNDLE_ID=com.fqapp.fqapp IPA=dist/fqapp-1.0.207+213-ios-unsigned.ipa ./your-sign-script.sh
 ```
 
 ## iOS 专用改动（为什么需要）
 
 1. **Rust 核心以静态库链接**。iOS 不允许从 App 包内 dlopen 共享库，所以：
-   - `scripts/build_rust_ios.sh` 用 `--crate-type staticlib` 编出按 SDK 分目录的 `libfqapi_core.a`（`CARGO_PROFILE_RELEASE_STRIP=debuginfo`，因为 release profile 的 `strip = true` 会裁掉符号）；
-   - `ios/Flutter/{Debug,Release}.xcconfig` 共用 `Rust.xcconfig` 的三个必需设置：
+   - 按 SDK 分目录的 `libfqapi_core.a` 由仓内三份原始成品生成，不恢复公开仓 Rust 源码构建；
+   - `ios/Flutter/{Debug,Release}.xcconfig` 共用 `Core.xcconfig` 的三个必需设置：
      - `-force_load` 把静态库目标文件全部装进来；
      - `DEAD_CODE_STRIPPING = NO`，否则「只在运行时 dlsym」的符号会被 dead_strip 删掉；
      - `-Wl,-export_dynamic`，主可执行文件默认不导出全局符号，dlsym 会找不到 Rust 入口；
@@ -85,6 +67,8 @@ BUNDLE_ID=com.fqapp.fqapp IPA=/tmp/pack/fqapp_ios_unsigned.ipa ./your-sign-scrip
 5. **使用 CocoaPods**：构建前执行 `flutter config --no-enable-swift-package-manager`，与当前 Podfile 和锁文件保持一致。
 6. **文件与网页登录**：TXT/EPUB 和 JSON 导入传入 iOS UTI；文件导出通过系统分享面板，取消不算成功。番茄登录使用 `WKWebView`，成功或取消都结束原登录请求。
 7. **系统朗读与后台音频**：朗读使用 `AVSpeechSynthesizer`，`SystemTtsBridge` 为每个原生 utterance 保存 ID，转发开始、字符范围和完成事件；取消先清除旧 ID，避免回调串句。听书、视频及朗读通过同一 `AudioSessionBridge` 管理会话，在播放前配置 `playback` 并激活，停止后释放；冷启动不抢占音频。`Info.plist` 声明后台音频。系统语音设置入口显示手动前往设置的说明。媒体卡片、系统控制键与中断恢复的所有权和验收范围见 [IOS_MEDIA_SESSION.md](IOS_MEDIA_SESSION.md)。
+
+核心库设置在 iOS 隐藏“导入核心库”操作，并说明静态核心随 App 更新；仍可查看内置核心版本。导入管理器原有平台检查也拒绝 iOS，其他平台行为不变。
 
 ## 已知限制
 
@@ -97,4 +81,4 @@ BUNDLE_ID=com.fqapp.fqapp IPA=/tmp/pack/fqapp_ios_unsigned.ipa ./your-sign-scrip
 ## 与 Android 构建的关系
 
 当前仓库统一使用 Flutter 3.50.0 / Dart 3.14.0；Android、Windows 和 Linux CI 使用同一工具链。
-iOS 构建需在 Mac 本地完成。
+iOS 通过独立 macOS runner 作业产出 artifact；不改变 Android 或桌面发布流程。

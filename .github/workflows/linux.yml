@@ -5,7 +5,7 @@ on:
     paths: &linux_paths
       - 'lib/**'
       - 'test/**'
-      - 'rust/**'
+      - 'prebuilt/core/**'
       - 'native/**'
       - 'linux/**'
       - 'third_party/**'
@@ -15,14 +15,27 @@ on:
       - 'packaging/arch/**'
       - 'LINUX.md'
       - '.github/workflows/linux.yml'
+      # Ignore non-packaged docs inside watched trees (keep LINUX.md,
+      # packaging/arch/**, and assets/** which are packaged into artifacts).
+      - '!lib/**/*.md'
+      - '!test/**/*.md'
+      - '!native/**/*.md'
+      - '!linux/**/*.md'
+      - '!third_party/**/*.md'
+      - '!scripts/**/*.md'
   push:
     branches: [master]
+    # Tag pushes bypass paths filtering and supply matching artifacts for a
+    # manually dispatched formal release. Preview release resolves each
+    # platform's latest green master build with explicit commit provenance.
+    tags: ['v*']
     paths: *linux_paths
 permissions:
   contents: read
 concurrency:
-  group: linux-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded PR runs; never cancel master or tag builds.
+  group: linux-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   arch:
     runs-on: ubuntu-24.04
@@ -32,12 +45,9 @@ jobs:
       options: --cpus=2 --memory=6g --memory-swap=7g --memory-reservation=4g
       image: archlinux:base@sha256:d4594bb2300cba11f41c2f27923eb56f63d9988909c402f9c95517d1e362c899
     env:
-      CARGO_BUILD_JOBS: '2'
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
       FLUTTER_ROOT: /opt/flutter
       PUB_CACHE: /home/builder/.pub-cache
-      CARGO_HOME: /home/builder/.cargo
-      CARGO_NET_OFFLINE: 'true'
     steps:
       - name: Prepare isolated Arch snapshot (never the host)
         run: |
@@ -65,10 +75,9 @@ jobs:
           chmod +x /tmp/arch-archive-download
           sed -i '/^\[options\]/a XferCommand = /tmp/arch-archive-download %u %o' /etc/pacman.conf
           pacman -Syyuu --noconfirm
-          pacman -S --needed --noconfirm base-devel git clang cmake ninja pkgconf gtk3 libsecret mpv libepoxy libglvnd libx11 dbus xdg-utils xdg-user-dirs hicolor-icon-theme rust python nodejs ffmpeg patchelf desktop-file-utils zstd unzip xz curl speech-dispatcher libspeechd espeak-ng xdg-desktop-portal
+          pacman -S --needed --noconfirm base-devel git clang cmake ninja pkgconf gtk3 libsecret mpv libepoxy libglvnd libx11 dbus xdg-utils xdg-user-dirs hicolor-icon-theme python nodejs ffmpeg patchelf desktop-file-utils zstd unzip xz curl speech-dispatcher libspeechd espeak-ng xdg-desktop-portal
           useradd -m builder
-          rustc --version | grep -E '^rustc 1\.99\.1 '
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Fetch exact official Flutter SDK
@@ -78,32 +87,39 @@ jobs:
           tar -xJf /tmp/flutter.tar.xz -C /opt
           chown -R builder:builder /opt/flutter "$GITHUB_WORKSPACE"
       - name: Resolve locked inputs and run automatic gates
+        env:
+          FQAPP_BUILD_CHANNEL: ${{ github.ref_type == 'tag' && 'release' || (github.event_name == 'push' && github.ref == 'refs/heads/master' && 'preview') || 'experimental' }}
+          FQAPP_VPS_HMAC_SECRET: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))) && secrets.FQAPP_VPS_HMAC_SECRET || '' }}
         shell: bash
         run: |
           chown -R builder:builder /home/builder
-          runuser -u builder -- nice -n 10 bash -euo pipefail <<'BUILD'
+          runuser -u builder -- nice -n 10 env FQAPP_BUILD_CHANNEL="$FQAPP_BUILD_CHANNEL" FQAPP_VPS_HMAC_SECRET="$FQAPP_VPS_HMAC_SECRET" bash -euo pipefail <<'BUILD'
           export PATH="$FLUTTER_ROOT/bin:$PATH"
+          # Install standalone rustup for open-source fq_plugin_host without touching Arch pacman snapshot.
+          export RUSTUP_HOME="/tmp/rustup"
+          export CARGO_HOME="/tmp/cargo"
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
+          export PATH="$CARGO_HOME/bin:$PATH"
           mkdir -p build/validation/linux
           flutter --version --machine > build/validation/linux/flutter.json
           python -c 'import json; assert json.load(open("build/validation/linux/flutter.json"))["frameworkRevision"] == "ab2912035e160d9cad6306df307576da6128ebdb"'
-          grep -q 'flutter_rust_bridge = "=2.13.0"' rust/Cargo.toml
           flutter precache --linux
           flutter pub get --enforce-lockfile
           # SDK migration adds an analysis exclusion; preserve committed source.
           git restore --source=HEAD -- analysis_options.yaml
-          CARGO_NET_OFFLINE=false cargo fetch --manifest-path rust/Cargo.toml --locked
           flutter analyze --no-pub
           python test/linux_packaging_test.py
           python test/linux_tts_lifetime_test.py
           bash scripts/build_linux_package.sh /tmp/arch-package HEAD
-          git diff --exit-code -- pubspec.lock rust/Cargo.lock
+          git diff --exit-code -- pubspec.lock
           pacman -Q > build/validation/linux/arch-packages.txt
           printf '%s\n' 'EXPERIMENTAL: no hardware, schema rollback, clean installation or licensing acceptance; no formal Release.' > build/validation/linux/ACCEPTANCE.txt
           BUILD
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           include-hidden-files: true
-          name: fqapp-arch-x86_64-draft-${{ github.sha }}
+          name: novel-sound-arch-x86_64-draft-${{ github.sha }}
+          retention-days: 14
           path: |
             /tmp/arch-package/*.pkg.tar.zst
             /tmp/arch-package/PKGBUILD
@@ -117,10 +133,11 @@ jobs:
             build/validation/linux/**
             /tmp/arch-package/SHA256SUMS
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: linux-failure-evidence-${{ github.sha }}
+          retention-days: 7
           path: |
             build/validation/linux/**
             /tmp/arch-package/elf-report.txt

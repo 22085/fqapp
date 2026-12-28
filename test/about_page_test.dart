@@ -1,10 +1,13 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fqapp/pages/about_page.dart';
+import 'package:fqapp/services/app_build_info.dart';
 import 'package:fqapp/services/app_theme.dart';
+import 'package:fqapp/widgets/settings/settings_widgets.dart';
 
-/// 关于页：只留版本行，点按复制版本号。
+/// 关于页：只留版本行，点按复制版本号；来源/赞赏行按 fork 约定隐藏。
 void main() {
   Future<void> pumpAbout(WidgetTester tester) async {
     // 页面内容高于默认 800x600 视口，ListView 外的行不会被构建；
@@ -25,25 +28,34 @@ void main() {
     await pumpAbout(tester);
 
     expect(find.text('什锦铺'), findsOneWidget);
-    expect(find.text('小说 / 短剧 / 漫剧 / 漫画 / 听书聚合客户端'), findsOneWidget);
+    expect(find.text('小说 / 短剧 / 漫剧 / 漫画 / 听书聚合客户端'), findsNothing);
+    // 介绍是一段正文，不再是「项目介绍」标题行。
+    expect(find.textContaining('所有签名与解密都在你的手机本地完成'), findsOneWidget);
     expect(find.text('项目介绍'), findsNothing);
-    expect(
-      find.textContaining('所有签名与解密都在你的手机本地完成'),
-      findsNothing,
-    );
 
     expect(find.text('当前版本'), findsOneWidget);
-    expect(find.text(AboutPage.versionText), findsOneWidget);
+    expect(find.text(AppBuildInfo.label), findsOneWidget);
     expect(find.text('检查更新'), findsNothing);
     expect(find.text('开源许可'), findsNothing);
     expect(find.text('GPL-3.0 与第三方组件许可'), findsNothing);
     expect(find.text('Source Code'), findsNothing);
+    expect(find.text('源代码'), findsNothing);
     expect(find.text('问题反馈'), findsNothing);
+    // 手机关于页在两种外观下共用设置外壳，版本行保持独立点按。
+    expect(find.byType(SettingsScaffold), findsOneWidget);
+    expect(find.byType(SettingsGroupCard), findsNothing);
+    final rows = find.byType(SettingsRow);
+    expect(rows, findsOneWidget);
+    expect(find.byType(ListTile), findsNothing);
+    expect(
+      find.descendant(of: rows, matching: find.byType(InkWell)),
+      findsOneWidget,
+    );
 
     expect(find.text('支持作者'), findsNothing);
     expect(find.text('前往爱发电'), findsNothing);
     expect(find.text('微信赞赏'), findsNothing);
-    expect(find.textContaining('仅限个人学习研究使用'), findsNothing);
+    expect(find.textContaining('仅限个人学习研究使用'), findsOneWidget);
   });
 
   testWidgets('点当前版本行复制版本号并提示', (tester) async {
@@ -68,7 +80,38 @@ void main() {
     await tester.tap(find.text('当前版本'));
     await tester.pump();
 
-    expect(copied, AboutPage.versionText);
+    expect(copied, AppBuildInfo.label);
     expect(find.text('已复制版本号'), findsOneWidget);
+  });
+
+  testWidgets('手机浅色与墨水屏下 logo 均不投彩色阴影', (tester) async {
+    final original = einkModeNotifier.value;
+    addTearDown(() => einkModeNotifier.value = original);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(800, 1800);
+    addTearDown(tester.view.reset);
+
+    Future<BoxDecoration> logoDecoration() async {
+      final eink = einkModeNotifier.value;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.createTheme(Brightness.light, einkMode: eink),
+          // 用 key 强制换一棵新树：同一页面在两种主题间切换时，const 子树
+          // 可能复用旧 element，测不到重建后的配色。
+          home: AboutPage(key: ValueKey('about-$eink')),
+        ),
+      );
+      await tester.pump();
+      final plate = tester.widget<Container>(
+        find.byKey(const ValueKey('about-logo-plate')),
+      );
+      return plate.decoration! as BoxDecoration;
+    }
+
+    einkModeNotifier.value = true;
+    expect((await logoDecoration()).boxShadow, isNull);
+
+    einkModeNotifier.value = false;
+    expect((await logoDecoration()).boxShadow, isNull);
   });
 }
